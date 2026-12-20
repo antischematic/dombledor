@@ -1,0 +1,37 @@
+{
+  "name": "@libs/test",
+  "private": true,
+  "exports": {
+    ".": {
+      "default": "./src/core/public.ts",
+      "development": "./src/core/public.ts",
+      "import": "./src/core/public.ts",
+      "types": "./src/core/public.ts"
+    },
+    "./playwright": {
+      "default": "./src/playwright/public.ts",
+      "development": "./src/playwright/public.ts",
+      "import": "./src/playwright/public.ts",
+      "types": "./src/playwright/public.ts"
+    },
+    "./cypress": {
+      "default": "./src/cypress/public.ts",
+      "development": "./src/cypress/public.ts",
+      "import": "./src/cypress/public.ts",
+      "types": "./src/cypress/public.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "test": "playwright test",
+    "test:cypress": "cypress run"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^26.6.12",
+    "cypress": "^16.6.0"
+  },
+  "dependencies": {
+    "dom-accessibility-api": "^0.7.1"
+  }
+}

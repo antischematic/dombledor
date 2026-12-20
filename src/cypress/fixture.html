@@ -1,0 +1,63 @@
+<!doctype html>
+<html>
+  <body>
+    <style>
+      [data-slot=dialog-overlay]{position:fixed;inset:0}
+      /* Top-anchored so the overlay's CENTER stays exposed: the race test
+         clicks the overlay, and a centered content panel would intercept
+         the click (Cypress actionability). */
+      [data-slot=dialog-content]{position:fixed;top:1rem;left:50%;transform:translateX(-50%);width:max-content}
+    </style>
+    <button data-slot="dialog-trigger" id="t1">Open</button>
+    <button data-slot="button" data-mark="save">Save</button>
+    <button data-slot="button" data-mark="dup1">Duplicate</button>
+    <button data-slot="button" data-mark="dup2">Duplicate</button>
+    <button data-slot="button" data-mark="delegate">Delegate</button>
+    <script>
+      window.clicks = [];
+      function bind(el) {
+        el.addEventListener('click', () => {
+          window.clicks.push(el.dataset.mark);
+          if (el.dataset.mark === 't1-overlay') removeDialog();
+        });
+      }
+      function removeDialog() {
+        const dialog = document.getElementById('t1-dialog');
+        const overlay = document.getElementById('t1-overlay');
+        dialog && dialog.remove();
+        overlay && overlay.remove();
+      }
+      document.querySelectorAll('[data-mark]').forEach(bind);
+      setTimeout(() => {
+        const b = document.createElement('button');
+        b.dataset.slot = 'button';
+        b.dataset.mark = 'late';
+        b.textContent = 'Late Action';
+        b.addEventListener('click', () => window.clicks.push('late'));
+        document.body.append(b);
+      }, 500);
+      document.getElementById('t1').addEventListener('click', (e) => {
+        const t = e.currentTarget;
+        t.setAttribute('aria-controls', 't1-dialog');
+        const o = document.createElement('div');
+        o.id = 't1-overlay';
+        o.dataset.slot = 'dialog-overlay';
+        o.dataset.mark = 't1-overlay';
+        const d = document.createElement('div');
+        d.id = 't1-dialog';
+        d.setAttribute('role', 'dialog');
+        d.dataset.slot = 'dialog-content';
+        d.innerHTML =
+          '<h2 data-slot="dialog-title">Mini Dialog</h2>' +
+          '<button data-slot="button">Submit</button>' +
+          '<button data-slot="dialog-close" data-mark="t1-close">Close</button>';
+        document.body.append(o, d);
+        bind(o);
+        d.querySelector('[data-slot=dialog-close]').addEventListener('click', () => {
+          window.clicks.push('t1-close');
+          removeDialog();
+        });
+      });
+    </script>
+  </body>
+</html>
