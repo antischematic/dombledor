@@ -1,0 +1,72 @@
+# loader.ts
+
+## What a loader is
+
+The consumer-facing face of the harness system — the `@angular/cdk`
+`HarnessLoader` analogue. It is a factory that scopes harness queries to one
+root. Tests and page objects hold a loader; the backend seams on
+`HarnessEnvironment` (`action`, `keyboardPress`, `wrap`) stay behind it.
+
+The interface is **synchronous**. Resolving a query only records ops and
+locators, so a loader can be built and passed around before anything has
+rendered; resolution waits at the `await`/`yield*` boundary, not at the call.
+
+## The strict single-element contract
+
+Every locator resolves to **at most one element** — Playwright strict-mode
+semantics. A query that matches nothing fails, and so does one that matches
+many. That contract is what shapes which CDK members exist here.
+
+## The full CDK loader surface
+
+    getChildLoader, getAllChildLoaders, getHarness, getHarnessOrNull,
+    getHarnessAtIndex, getAllHarnesses, countHarnesses, hasHarness
+
+Everything set-shaped is **omitted**:
+
+- **`getAllHarnesses` / `countHarnesses`** — "all matching elements" has no
+  waitable endpoint. A locator that has resolved can gain matches later, so
+  there is no moment at which "all" is known. Waiting for a *known* count
+  would be feasible, but no count is knowable before the set settles, and
+  nothing in the model defines "settled".
+- **`hasHarness` / `getHarnessOrNull`** — absence is the default state of a
+  page that has not rendered yet, so a presence check either answers too
+  early or needs an arbitrary settle time. Both would also launder the
+  multi-match state into a lenient answer, which the strict contract forbids.
+- **`getAllChildLoaders`** — the list-shaped twin of `getAllHarnesses`: one
+  loader per match, inheriting the same unwaitable set.
+
+## The two single-element-safe members that are included
+
+- **`getChildLoader`** (session 16) — a loader scoped to the single host a
+  query resolves. Synchronous and lazy: resolving a query only records ops,
+  and the wait is paid by the child's first query.
+- **`getHarnessAtIndex`** (session 17) — the harness at index `i` among a
+  query's matches. The index pins exactly one element, so the strict contract
+  holds, and the wait is well-defined: `nth` waits for a known count. It is
+  the loader-level twin of the locator algebra's `.nth(i)`.
+
+What remains is exactly the single-element surface: the root, the one
+`getHarness`, its deferred twin `locatorFor`, the scoped child loader, and the
+indexed `getHarnessAtIndex`.
+
+## The document-scope escape hatch is not part of the loader surface
+
+Removed in session 18. `HarnessEnvironment` keeps `documentRootLoader()` for
+its own internals (`Harness.documentRoot()` uses it to re-root when a harness
+needs to query something its host does not contain — a portalled dialog, say),
+but consumers of a loader never hop back to the document through it.
+
+## Type parameters
+
+`HarnessLoader<E, R>` mirrors `HarnessEnvironment`'s: `E` is the host type (a
+real element satisfying the full `TestLocator` contract), `R` is the lowering
+root, which a backend may widen — Playwright roots on `Locator | Page`.
+
+## The type-only cycle with environment.ts
+
+`loader.ts` imports `QueryRoot` from `environment.ts`, and `environment.ts`
+implements `HarnessLoader` by importing it back. **Both imports must stay
+`import type`.** Each module needs only the other's types, and `import type`
+is erased at emit, so there is no runtime cycle. Promoting either to a value
+import would create one.

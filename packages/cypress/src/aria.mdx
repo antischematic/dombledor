@@ -1,0 +1,79 @@
+# aria.ts
+
+Playwright-faithful matching primitives. The semantics were pinned empirically
+against `@playwright/test` 1.65 (`probe/semantics*.spec.ts`, 2026-12-17).
+
+## Text matching
+
+String matching for `getByText` / `getByLabel` / `getByPlaceholder` /
+`getByAltText` / `getByTitle` and the role `name` option defaults to
+**case-insensitive substring** on whitespace-normalized text. `exact: true` is
+case-sensitive whole-string (both sides normalized). RegExp is used as-is,
+tested against normalized text.
+
+`filter({ hasText })` strings are case-insensitive substring; there is no exact
+option.
+
+## Element text
+
+Element text follows innerText-like rules:
+
+- `script`/`style` subtrees and `display:none` SUBTREE content are excluded
+  from an element's aggregated text.
+- A `display:none` element is still a candidate against its own `textContent`.
+- `visibility:hidden` and `aria-hidden` text IS included in ancestor text.
+- `input[type=button|submit|reset]` text is the `value` attribute; other inputs
+  have no text.
+
+## Deepest matches only
+
+Matching tests each element's AGGREGATED text, not individual text nodes
+(`Sa<span>ve</span>Me` matches `'SaveMe'`), and every matching element is
+returned — but ancestors are excluded: an element whose aggregated text matches
+is dropped when a descendant matches.
+
+Conformance dimension 3 + probe round 4 (2026-12-17): `Outer
+<span>Inner</span>` + `'Inner'` yields the span only.
+
+## Scope
+
+- `getByText` candidates include the scoped root itself.
+- `getByRole`, `getByLabel`, `getByPlaceholder`, `getByAltText`, `getByTitle`
+  and `getByTestId` match DESCENDANTS only.
+
+## `getByRole`
+
+Resolves **implicit roles** (HTML-AAM) via `dom-accessibility-api`'s `getRole`:
+explicit `role` attribute first token wins; `<a>` without `href` is not a link;
+`select multiple`/`size>1` is a listbox; input type mapping; `h1`-`h6`
+headings.
+
+Resolves **accessible names** via `computeAccessibleName` (aria-labelledby
+chains; hidden content excluded), PLUS Playwright's last resort — the
+`placeholder` attribute when the computed name is empty.
+
+Probe round 5 + conformance dimension 4 (2026-12-17): `label` and `title` both
+beat `placeholder`; input `value` never names a textbox. Because
+`computeAccessibleName` already returns `title` when present, the placeholder
+fallback only fires with no labelledby/aria-label/label/content/title.
+
+Elements hidden per ARIA tree exclusion (`display:none`, `visibility:hidden`,
+the `hidden` attribute, `aria-hidden` — self or any ancestor) are excluded
+unless `includeHidden`.
+
+`checked`/`selected` also consult native control state; a heading without
+`aria-level` never satisfies a level filter.
+
+## Cross-realm safety
+
+**DO NOT USE `instanceof`.** The Cypress AUT runs in an iframe, so
+`instanceof Element` against the spec realm FAILS for AUT elements. Everything
+here uses duck typing (`nodeType`, tag strings, property access) and derives
+windows through `element.ownerDocument.defaultView`.
+
+## Non-DOM fakes
+
+Subjects may also be non-DOM fakes — the unit tests stub the runtime. Each
+candidate function branches on `isElementLike`: real elements get the full
+engine, fakes get a structural approximation (attribute/text property access;
+no implicit roles, no label resolution).

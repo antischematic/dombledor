@@ -1,0 +1,40 @@
+{
+  "name": "@antischematic/dombledor-cypress",
+  "version": "0.1.0",
+  "description": "Cypress adapter for @antischematic/dombledor.",
+  "homepage": "https://github.com/antischematic/dombledor/tree/master/packages/cypress",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "files": ["dist", "logo.svg", "LICENSE"],
+  "exports": {
+    ".": {
+      "types": "./dist/public.d.ts",
+      "default": "./dist/public.js"
+    },
+    "./internal": {
+      "types": "./dist/internal.d.ts",
+      "default": "./dist/internal.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "dom-accessibility-api": "^0.7.1"
+  },
+  "peerDependencies": {
+    "@antischematic/dombledor": "^0.1.0",
+    "cypress": ">=10.0.0"
+  },
+  "devDependencies": {
+    "@antischematic/dombledor": "workspace:*",
+    "@playwright/test": "^1.65.2",
+    "cypress": "^16.6.0",
+    "typescript": "~7.1.2"
+  }
+}

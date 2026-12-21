@@ -1,0 +1,32 @@
+{
+  "name": "@antischematic/dombledor-playwright",
+  "version": "0.1.0",
+  "description": "Playwright adapter for @antischematic/dombledor.",
+  "homepage": "https://github.com/antischematic/dombledor/tree/master/packages/playwright",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "files": ["dist", "logo.svg", "LICENSE"],
+  "exports": {
+    ".": {
+      "types": "./dist/public.d.ts",
+      "default": "./dist/public.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "@antischematic/dombledor": "^0.1.0",
+    "@playwright/test": ">=1.40.0"
+  },
+  "devDependencies": {
+    "@antischematic/dombledor": "workspace:*",
+    "@playwright/test": "^1.65.2",
+    "typescript": "~7.1.2"
+  }
+}

@@ -1,0 +1,39 @@
+# action.ts
+
+## Why `Action<T>` is both awaitable and iterable
+
+A harness generator needs a currency that works two ways at once:
+
+- at a test's call boundary, `await harness.click()` must execute the action
+  and give back its value;
+- inside another harness generator, `yield* inner.submit()` must delegate to
+  the inner generator and resume with its return value.
+
+A plain `Promise` only does the first. `Action<T>` does both by being a
+`PromiseLike<T>` *and* carrying a one-shot `Symbol.iterator` that yields the
+unit itself exactly once, then completes with whatever the enclosing runner
+resumed with. The iterator's single-yield shape is what makes
+`yield* unit` infer `T` at every call site with no annotations and no unwrap
+wrapper — there is nothing to unwrap because the delegate never produces more
+than the unit.
+
+`promiseAction` is the same shape over a native Promise that is already
+running. It exists for the operations a backend has nothing to record —
+`HarnessEnvironment.keyboardPress` is the only one today — where the promise
+*is* the unit.
+
+## The dual shape is load-bearing
+
+`drainable()` in `drain.ts` and `promiseAction()` here are the two producers;
+`wrapHarness` is the only consumer that cares. If either producer loses its
+`Symbol.iterator`, every `yield*` in every harness body silently degrades to
+`undefined`, because the drain loop feeds `gen.next(await step.value)` and an
+un-iterable yield is just a value the loop discards.
+
+## Historical note
+
+The comment this file replaced predicted that the Cypress adapter would "arrive
+with the Cypress migration" and keep a structural `Unit` seam from a now-deleted
+`core/unit.ts`. That migration happened: the Cypress adapter implements
+`Action` directly, with a chainable pump standing in for the drain loop, and
+`unit.ts` is gone.

@@ -1,0 +1,48 @@
+# keys.ts
+
+## Why the vocabulary is Playwright's
+
+`press()` needs one spelling that every adapter can honour, and the baseline
+chosen was Playwright's keyboard: MDN `KeyboardEvent.key` values, physical-code
+names, and `Modifier+Key` combinations. So the vocabulary is spelled that way
+and each adapter maps *down* to whatever its runner accepts.
+
+The rule that makes this hold: **nothing in this module may import a backend.**
+The vocabulary is runner-agnostic by construction, which is also why
+`parseKey` validates *shape only* — whether a backend can actually deliver the
+key is the adapter's call, made in its own mapper, and a backend that cannot
+rejects it there rather than here.
+
+## The two names deliberately excluded
+
+Playwright accepts `ControlOrMeta` and `ShiftLeft`. Neither is in the set:
+
+- `ControlOrMeta` is platform-specific (Control on Linux/Windows, Meta on
+  macOS), so mapping it portably means picking a side.
+- `ShiftLeft` names a physical key position rather than a logical key; `Shift`
+  is the portable spelling.
+
+Callers who need either reach them through the string escape hatch — `Key` is
+`NamedKey | (string & {})`, so any backend-specific name still compiles, and
+`parseKey` is what actually rejects it at runtime.
+
+## The `+` puzzle
+
+`'+'` is both a printable character and the combination separator, so the
+parser needs rules for three cases:
+
+| input | reading | why |
+| --- | --- | --- |
+| `'+'` | key `+`, no modifiers | no separator to split on; special-cased before `split` |
+| `'Control++'` | Control + key `+` | a trailing empty segment *is* the literal key, but only when the input really ends in two separators |
+| `'Control+'` | invalid | a single trailing `+` is a dangling separator, not a key |
+
+The `literalPlus` flag exists to keep the second and third cases apart. Losing
+it would make `'Control+'` silently parse as Control-plus-`+`, which is not what
+a caller typing a combination means.
+
+## Error messages carry the vocabulary
+
+`describeKey` builds one message naming every accepted named key, the modifier
+set, and a combination example. That is deliberate: a bad key is a typo, and the
+fix is in the message rather than in the docs.

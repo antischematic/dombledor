@@ -1,0 +1,111 @@
+# expect.ts
+
+## What this file is
+
+A custom `expect` wrapper, ported from the pre-promotion `@libs/test`. The
+LEDGER had called its subject-unwrapping obsolete — it is preserved here anyway
+as the stable lib's public API, rewritten for the new surface: a harness host
+**is** a raw `Locator`, and an environment is rooted on the document, so the
+subject a page-rooted environment unwraps to is its document scope.
+
+The net effect for a test author: `expect(harness)`, `expect(environment)` and
+`expect(locator)` all accept Playwright's locator matchers, and `toHave(query)`
+is added on top.
+
+```ts
+import { expect } from '@antischematic/dombledor-playwright';
+
+await expect(save).toBeVisible();
+await expect(dialog).toHave(Button.with('Confirm'));
+await expect(dialog).not.toHave(Button.with('Cancel'));
+```
+
+## The `ToUserMatcherObject` union trap
+
+This is the do-not-break constraint in the file.
+
+Playwright's `ToUserMatcherObject` filter keeps a custom matcher **only when
+its first parameter is a supertype of the `expect()` actual**. A `getHarness()`
+result is `HarnessFor<H>` — a mapped type structurally NOT assignable to the
+`Harness` class, because protected members do not survive the mapping.
+
+```ts
+// WRONG: harness subjects lose every re-declared matcher.
+type ExpectSubject = Locator | Page | Harness | PlaywrightEnvironment | TestLocator<any>;
+
+// RIGHT: the mapped type must be carried too.
+type ExpectSubject =
+  | Locator
+  | Page
+  | Harness
+  | HarnessFor<Harness>
+  | PlaywrightEnvironment
+  | TestLocator<any>;
+```
+
+Symptom when it is wrong: nothing errors — the matchers just silently vanish at
+the call site for harness subjects.
+
+`TestLocator<any>` is in the union for a second reason: the Playwright backend's
+hosts **are** raw `Locator`s, typed as the library algebra, so accepting the
+algebra keeps `expect(harness.host)` usable.
+
+## Unwrapping the subject
+
+```ts
+function unwrapSubject(subject: unknown): unknown {
+  if (subject instanceof Harness) return subject.host;
+  if (subject instanceof PlaywrightEnvironment) return subject.root;
+  return subject;
+}
+```
+
+Harness instances may be **drain proxies** (`getHarness` wraps them), so
+`instanceof` and the `host` getter have to pass through the proxy unchanged —
+they do, because `wrapHarness`'s proxy only intercepts function-valued
+properties.
+
+`expect.soft(harness)` needs the same treatment, which is why `withProxy`
+intercepts the `soft` property and re-wraps the function with the same `apply`
+handler rather than only proxying the top-level `expect`.
+
+## Scope vs document
+
+```ts
+function environmentFor(subject: unknown): PlaywrightEnvironment {
+  return subject instanceof PlaywrightEnvironment
+    ? subject
+    : new PlaywrightEnvironment(subject as Locator | Page);
+}
+```
+
+A subject is either an element scope (a locator, or a component environment
+narrowed to its host) or the document itself (a `Page`). The constructor accepts
+both roots, so no caller has to discriminate.
+
+## `toHave`
+
+```ts
+await environment.getHarness(entry).host.waitFor({
+  state: this.isNot ? 'hidden' : 'visible',
+  timeout: options?.timeout ?? this.timeout,
+});
+```
+
+Three details worth knowing:
+
+- Several queries are awaited in **parallel** (`Promise.all`), so a
+  `toHave([a, b])` waits for both, not for one then the other.
+- `not.toHave` waits for `hidden`, which is the inverse — absence is answered
+  by the element going away, not by a strict-mode violation.
+- The timeout defaults to the matcher state's own timeout, so
+  `expect.configure({ timeout })` and per-assertion timeouts still apply.
+
+The matcher returns `pass: !isNot`, not a bare `pass: true`. Playwright fails a
+matcher when `pass === isNot`, so a satisfied `not.toHave` has to report the
+*positive* outcome ("this query resolves to a visible element") as false —
+returning true there makes every negated assertion fail, however the page looks.
+
+An unmet assertion surfaces as the `waitFor` rejection rather than as a returned
+`pass: false`, which is what makes the message point at the element instead of
+at "expected a match".

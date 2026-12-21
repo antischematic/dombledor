@@ -1,0 +1,40 @@
+# actions.ts
+
+## The action/read split (conformance dimension 1)
+
+This is the contract `packages/conformance/LEDGER.md` records as dimension 1,
+and it is the single rule both adapters are checked against.
+
+- **ACTIONS are STRICT.** An action whose target query matches multiple
+  elements must fail — never act on a subset. Playwright Locators satisfy
+  this natively through strict mode; adapters that scan for elements themselves
+  (the Cypress harness) enforce it at the one point where resolution meets
+  action, so there is no path by which a half-applied action can happen.
+- **READS resolve the FIRST match.** `null` is reserved for an absent
+  attribute on a resolved element, never for "no element" — an unresolved
+  read fails like an action does.
+
+The asymmetry is deliberate. "All matching elements" has no waitable endpoint:
+a locator that has resolved can gain matches later, so there is no moment at
+which "all" is known. Reads therefore pick the first and let the caller
+disambiguate with `nth`/`first`/`last` at query time, where the choice is
+explicit.
+
+## `TestLocator<E>`
+
+`Queryable<E> & Actions` — the query algebra and the action contract in one
+type, resolved together. A Playwright `Locator` satisfies it natively; a
+testing-library-backed adapter composes it from closures plus `waitFor`.
+
+The two halves never overlap in behaviour: everything in `Queryable` returns a
+new lazy descriptor of the same type `E`, and everything in `Actions` returns a
+`Promise`. That is what lets a harness hold a `TestLocator` as its `host` and
+still build further queries off it without an intervening await.
+
+## Option shapes
+
+The `*Options` interfaces mirror the Playwright action options they lower to,
+minus anything that cannot be expressed runner-agnostically. `ClickOptions`
+keeps `ControlOrMeta` in its modifier union because it is a *string* the
+backend maps; `keys.ts` deliberately excludes it from the press vocabulary for
+the same reason it excludes `ShiftLeft` — no adapter could map it portably.

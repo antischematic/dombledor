@@ -1,0 +1,107 @@
+# environment.ts
+
+## The environment never resolves anything itself
+
+`HarnessEnvironment` interprets declarative queries as *compositions of the
+`Queryable` algebra*. It never resolves, never polls, and never waits — the
+wait happens at the await/yield boundary, on whatever backend runs the result.
+
+That is why racing comes for free: `or`/`and`/`first`/`nth` are members of the
+algebra living on `E`, so the environment just builds a bigger lazy descriptor
+and hands it back. A backend that cannot express one of them has a bug in its
+`QueryRoot`, not in the environment.
+
+## Two type parameters, one root
+
+- **`E` is the host type** — what a harness narrows to after lowering. Always a
+  real element satisfying the full `TestLocator` contract.
+- **`R` is the root type** — the scope queries lower *from*, which a backend may
+  widen beyond `E`. Playwright's document root is a `Page`: a valid `QueryRoot`
+  but not a locator.
+
+The default `R = E` keeps single-root backends (Cypress, the fakes) spelled as
+they were.
+
+`root` is never duplicated. There is no second field for the document scope: a
+document-rooted environment reads its host by narrowing `root` through
+`createEnvironment`, which is why `documentRootLoader()` is
+`createEnvironment(documentRoot())` and nothing more.
+
+## `QueryRoot` is the only surface applied to the root
+
+The root gets exactly the eight `getBy*`/`locator` methods, and nothing else.
+Playwright's `Page` and `Locator` both satisfy it with identical semantics, and
+that is what lets a *single* environment class be rooted on either: a `Page`
+lowers prefix-less, a `Locator` lowers under itself.
+
+Everything else in the algebra — `and`/`or`/`filter`/`first`/`last`/`nth` — and
+every action run on *results*, never on the root. So a query that cannot start
+with one of those eight has no valid lowering, and `hostLocator` throws rather
+than silently dropping it. See **First-selector rule** below.
+
+## First-selector rule
+
+`hostLocator` builds the chain by intersecting whatever `getBy*` queries the
+filters name. If none of them is present, there is no starting point — the root
+is only ever a `QueryRoot`, which has no `filter`, `and`, `nth`, `first` or
+`last`.
+
+So a query that cannot name a core selector is rejected with an explicit error
+instead of being silently dropped. The cases that reach it:
+
+- a bare `content` predicate with no host selector;
+- a `hostSelector` expressing only algebra, such as `nth`/`first`/`last`.
+
+The error names the five options that can start a chain: `hostSelector` string,
+`role`, `placeholder`, `altText`, `title`, `id`.
+
+## `contentQuery` exists because Playwright re-roots
+
+Playwright re-roots the inner locator of `filter({ has })` under the outer
+candidate. An inner selector carrying an element prefix — `"body >> …"` — can
+therefore *never* match inside it: the prefix is resolved against the candidate,
+not the document.
+
+Environments with that semantics override `contentQuery` to lower the inner
+query against a prefix-less document scope instead — the Playwright adapter
+does; the Cypress adapter does not, and the default
+(`resolveQuery(query, root).locator`) is correct for a backend without the
+re-rooting behaviour.
+
+This is a real cross-runner divergence, not a stylistic choice. Note that the
+conformance matrix does **not** currently exercise the `content` filter, so a
+change here is not caught by the suite.
+
+## Exact text has no `filter({ hasText })` equivalent
+
+`filter({ hasText })` is Playwright's case-insensitive substring filter, and it
+has **no `exact` option**. So a string `text` query carrying an explicit
+`exact` lowers through `getByText` instead, which does honour the flag.
+
+The consequence is worth knowing: that path narrows to the text-matching
+elements rather than predicating on the subject. For a host query that is the
+intended target — an exact text query is asking "which element *is* this
+text" — but it is a different element than the substring path would have
+returned, and the conformance matrix pins the difference.
+
+## Backend seams
+
+`action` is the only surface a harness crosses:
+
+| seam | Playwright | Cypress |
+| --- | --- | --- |
+| `action(name, host, args)` | a recorded `FlowBuilder`, awaited natively | a chainable-based unit whose iterator yields the chainable, so generator pumps stay inside the queue |
+| `keyboardPress(key)` | `page.keyboard` | `cy.press` |
+
+Every `Harness` action method — `until` included — routes through `action`, so
+no flow is reachable from a harness or an environment subclass. A backend that
+records steps keeps its builder module-private, and the flow vocabulary ships
+behind `@antischematic/dombledor/internal`.
+
+`wrap` is the protected one: how a constructed harness is turned into a
+`HarnessFor`. The default drains with the native-Promise loop; a queued backend
+overrides it with its own drainable.
+
+`createEnvironment(element)` accepts either a lowered element (`E`) or a root
+scope (`R`), because both are valid places to root an environment: a harness
+host and the document.

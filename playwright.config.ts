@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
-  testDir: './src',
+  testDir: './packages',
   outputDir: './test-results',
   reporter: [['list']],
 });

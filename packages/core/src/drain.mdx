@@ -1,0 +1,72 @@
+# drain.ts
+
+## The consumer side of generator-authored harnesses
+
+A harness class declares `*method()` generators. The environment's `getHarness`
+hands back a *proxy* in which every generator method returns a `Drainable`:
+awaiting it runs the sequential drain loop and resolves with the generator's
+return value.
+
+The drainable is **also** iterable — one-shot, yielding itself — so
+`yield* harness.method()` inside another generator composes: the outer runner
+awaits the yielded drainable, which drains the inner generator to completion.
+That is the whole trick. One object type serves both a test's `await` and a
+harness author's `yield*`, with no wrapper and no annotation at either site.
+
+The drain loop itself is the sequential pull/await the Playwright probes pinned:
+
+```ts
+let step = gen.next();
+while (!step.done) {
+  step = gen.next(await step.value);
+}
+```
+
+Each yielded value is awaited before the generator is resumed, so a harness body
+reads as straight-line code while its effects stay ordered. `drainable()` runs
+this loop **once and lazily**, on the first await — constructing a drainable is
+free, and a method that is never awaited never runs.
+
+## `HarnessFor<H>` is the contract at both boundaries
+
+A harness author's parameters and a test author's `getHarness` result are the
+same type. The bare class is not usable as one: `Harness` has protected
+members, so no mapped view is assignable to it.
+
+What the mapping changes is the generator methods, which read as `Drainable` —
+awaitable in a test, `yield*`-composable in a harness body. Everything else,
+including a method that returns a nested harness, passes through untouched.
+
+### Parameter lifting
+
+A harness author declares a composed parameter as the bare authoring type
+(`target: LeafPart`); the mapping rewrites harness-typed parameters to
+`HarnessFor<LeafPart>`, so the argument a test passes is already right. Writing
+`HarnessFor<TextBox>` explicitly works too — the mapping is idempotent, because
+a mapped method returns `Drainable`, not a `Generator`, so it falls through the
+mapping's last branch.
+
+## HARNESS CODE MUST NOT USE ASYNC GENERATORS
+
+A harness method is driven by `next()`. An `async *m()`'s `next()` returns a
+Promise that the drain loop never awaits, so the call resolves to `undefined`
+silently — and on Cypress the runner reports
+`command_returned_promise_and_commands`.
+
+It is never needed: yield the work and let the drain await it.
+
+This is a **convention, not a type error**. Nothing in the type system rejects
+an `async *m()`; the mapping's last branch leaves it callable. If a future
+change wants to enforce it, the place is `HarnessFor`'s conditional, not the
+drain loop.
+
+## `wrapHarness` and the proxy receiver
+
+The proxy's `get` returns the *proxy* as receiver for non-function properties,
+so getters (e.g. `host`) observe the proxy. That is harmless here — they only
+read `environment` and `root` — but it is why `Reflect.get(target, property,
+receiver)` passes the receiver through rather than `target`.
+
+`drain` is the backend seam. The default is the native-Promise loop above
+(Playwright); Cypress supplies a chainable pump so that generator steps stay
+inside the Cypress command queue instead of escaping it.

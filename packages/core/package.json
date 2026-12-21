@@ -1,0 +1,30 @@
+{
+  "name": "@antischematic/dombledor",
+  "version": "0.1.0",
+  "description": "Runner-agnostic locators, harnesses and loaders for browser test authoring.",
+  "homepage": "https://github.com/antischematic/dombledor/tree/master/packages/core",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "files": ["dist", "logo.svg", "LICENSE"],
+  "exports": {
+    ".": {
+      "types": "./dist/public.d.ts",
+      "default": "./dist/public.js"
+    },
+    "./internal": {
+      "types": "./dist/internal.d.ts",
+      "default": "./dist/internal.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "~7.1.2"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@antischematic/dombledor-conformance",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared conformance matrix and fixtures driving the Playwright and Cypress suites.",
+  "scripts": {},
+  "dependencies": {
+    "@antischematic/dombledor": "workspace:*",
+    "@antischematic/dombledor-cypress": "workspace:*",
+    "@antischematic/dombledor-playwright": "workspace:*"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "cypress": "^16.6.0"
+  }
+}

@@ -1,0 +1,146 @@
+# environment.ts
+
+## The minimal structural Cypress surface
+
+A real Cypress chainable (`Cypress.Chainable<JQuery<…>>`) does NOT structurally
+satisfy `TestLocator` — it has no query algebra — so the adapter wraps it. The
+shapes declared near the top of the file are the subset of the Cypress API the
+adapter uses; a real run passes the global `cy` through
+`CypressEnvironment.fromCy`.
+
+The `cypress` package itself is not a dependency of this package. It is a
+peer, so the adapter can be installed without dragging a runner in, and the
+structural types keep the declaration surface free of `cypress` imports.
+
+## Opt-in overwrite of the native `cy.getByRole`
+
+Decision 23. `overwriteNativeGetByRole()` is deliberately NOT registered by
+`fromGlobalCy`:
+
+- The harness accessible name differs from Cypress's strict one — placeholder is
+  a last-resort name (the PW-conformant adjudication the oracle allowlists).
+  Making the overwrite the default would silently change a documented public
+  API for every user.
+- It would hollow out `oracle.cy.ts`, which diffs harness vs native.
+
+Opt-in specs call `overwriteNativeGetByRole()` at module scope. Registration is
+a module-scope singleton because `overwriteQuery` throws on re-registration
+(same pin as `addQuery`, round 5).
+
+### The hybrid fallback
+
+Options the harness cannot express delegate to the native implementation, which
+the overwrite captures on first use:
+
+| native option | handling |
+| --- | --- |
+| explicit `native: true` | delegate |
+| number/function-form `name` | delegate |
+| `hidden: true` | maps to the harness's `includeHidden` |
+| `native: false` | the harness's natural mode; no mapping needed |
+| everything else | a subset of `RoleOptions` |
+
+The capture is exposed via `capturedNativeGetByRole()` so a future default-on
+world can still diff against the true native.
+
+## Pure synchronous scan compilation
+
+The whole recorded op list evaluates in ONE pure-JS pass over the live DOM
+(`aria.ts` is the semantics source of truth): `and`/`or`/`filter({ has })`
+become set operations instead of joined command chains, and a single
+registered native query re-runs the ENTIRE scan each attempt — so late DOM from
+an earlier query's match is always visible, with the framework owning the retry
+budget (assertion gate, or non-emptiness; session 28 round 6).
+
+Subjects are standardized on plain arrays of elements.
+
+The Cypress AUT runs in an iframe, so everything duck-types across realms:
+instanceof checks fail, and `length`/`Array.isArray`-shaped values arrive from a
+different global. `toElements` is the one place that normalizes them.
+
+### Idempotency is load-bearing
+
+The retrying `harnessScan` query re-invokes `applyOps` on every attempt, so no
+op may record, memoise, or mutate state — one impure op would silently break
+every retried assertion.
+
+## The locator, and the chainable forms
+
+`CypressLocator` implements `TestLocator` over a recorded op list compiled by
+the scan above. Everything it returns is a plain array of elements plus a
+forwarding handle.
+
+Inside it, the chainable forms exist because of one rule:
+
+**The `action` seam composes CHAINABLES, never native Promises.** A `then`
+callback that returns a Promise pauses the Cypress queue, and commands the
+bridge enqueued inside it never run. The chainable forms build the command
+sequences that the Promise forms below bridge to a native Promise.
+
+## Generator authoring on Cypress (the Action migration)
+
+The generator's yield currency is the CHAINABLE: a `CypressUnit`'s one-shot
+iterator yields the `flowChain` chainable (not the unit), so `yield*` inside a
+harness generator hands the pump queue-land directly — the probe-pinned
+`driveGen` shape (resume inside `chainable.then(cb)`, `cb` returns a
+freshly-built chainable; P7-safe). The unit's own `then` hands back the
+chainable's `then` too, so a test body links it with no bridge anywhere.
+
+The drainable differs from the core (Playwright) one: its `then` bridges a
+CHAINABLE pump instead of an async loop, and nested drainables (a
+`yield* otherHarness.genMethod()` through the proxy) are INLINED into the same
+chain — the pump keeps a stack of active generators and never opens a second
+bridge. That is the dim-7 dodge: two sequential awaited bridges stop the runner,
+but one chain with an inlined sub-generator is a single bridge.
+
+### Status: works, for one drainable per test
+
+The original failure was `cy.wrap()`-ing a yielded thenable — a `CypressUnit`
+is promise-native, not a chainable — and the runner reported
+`command_returned_promise_and_commands` naming `cy.wrap()`. Fixed by giving the
+pump a queue-land form for every yielded value (`nativeChainable`: a chainable
+passes through, a drainable links its ALREADY-BUILT chain, a unit exposes its
+own `[CYPRESS_CHAINABLE]()`), and by routing a generator's RETURN value through
+the same lookup.
+
+With the flow vocabulary moved behind `@antischematic/dombledor/internal`, no
+`FlowBuilder` reaches the pump at all: `action` returns a `CypressUnit` whose
+factory calls `flowChain(host, name, args)` directly, so there is no recorded
+step list to compile and no flow case in `nativeChainable`.
+
+The one-bridge-per-test limit is GONE with the bridges: a test body links shapes
+into the queue with `then` and asserts inside the callback, so a second
+composition is just more commands on the same queue. The dim-7 inlining above
+stays load-bearing for a different reason — nested `yield*` must join ONE flat
+queue, because dependent steps separated by a native boundary race the DOM
+between them.
+
+## Probing the Cypress 16.6 command object
+
+A chain-root query gets an `undefined` subject, and 16.6's `$Command` exposes no
+document — `this.doc`/`this.state` are absent or strings. `cy.state('window')`
+is the AUT window; the runner-realm `document` is the wrong realm. It is read
+per invocation, because `visit` swaps the document under the same window.
+
+## The non-emptiness gate
+
+With no assertion downstream, the gate is NON-EMPTINESS (session 28 round 6,
+G2/G3): the action command chains straight onto the query, so a late host is
+waited for and the old box-capture freeze is gone.
+
+## Forwarded commands and the `should` timeout
+
+The environment's proxy forwards the rest of the Cypress surface onto the scan
+subject. Two behaviours are deliberate:
+
+- A trailing plain object on the STRING form of `should` is the harness's
+  per-assertion timeout: it rides the scan query itself (`this.set('timeout',
+  …)`), so it bounds the WHOLE retryable unit — scan and forwarded assertion
+  together, native parity. The callback form `should(cb, options)` is forwarded
+  untouched; Cypress ignores a trailing options object on `should` in either
+  form.
+- ONE chain for every forwarded name (session 31): the absence-tolerant names
+  ride the SAME strict query. The forwarded assertion IS the gate, so on an
+  absent host the first invocation's empty subject satisfies them without
+  retries, and a failing one burns the full timeout exactly as native
+  `cy.get(...).should(...)` does.

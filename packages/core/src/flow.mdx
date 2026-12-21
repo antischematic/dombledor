@@ -1,0 +1,117 @@
+# flow.ts
+
+> **Internal.** This module ships only through `@antischematic/dombledor/internal`,
+> which a backend imports. `createFlow()` is gone from `HarnessEnvironment`, so
+> a flow is never reachable from a harness — the authoring surface is `yield*`.
+> What follows explains the execution vocabulary a backend compiles.
+
+## A flow is data, not a process
+
+A `FlowBuilder` is a **recorded pipeline of steps** against a root locator.
+Nothing runs when you build it. Awaiting it once, at the call boundary, runs
+the steps — sequentially on Playwright, compiled into a single pipeline on
+Cypress.
+
+The consequence is the one rule that is easy to break by accident:
+
+```ts
+// WRONG — building a step must never use async/await. Steps are data.
+async save() { await flowAt(host).click(); }   // executes at BUILD time
+
+// RIGHT — record, and let the yield boundary await.
+function save() { return flowAt(host).click(); }
+```
+
+## The executor seam
+
+The core never touches a runner. Each backend injects a `FlowExecutor`:
+
+```ts
+export type FlowExecutor<E> = (
+  steps: ReadonlyArray<FlowStep<E>>,
+  root: E,
+  reads: FlowReads,
+) => Promise<unknown>;
+```
+
+Playwright's is `sequentialExecutor` — a plain sequential-await interpreter.
+Locator calls are native and lazily re-resolved by the framework, so awaiting
+each step in order gets auto-waiting and late-DOM retries for free. Cypress's
+compiles the same step list into one chainable pipeline instead, because a
+queue cannot be awaited mid-build.
+
+## `root` re-points, it does not restart
+
+```ts
+{ op: 'root'; locator: TestLocator<any> }
+```
+
+The executor still starts at the ORIGINAL root. The recorded root step
+re-points the locator *in scope* for subsequent steps only, so steps recorded
+before the re-root keep running against the previous root.
+
+## `final` runs last, deliberately
+
+```ts
+return(value)              // { op: 'final', fn: () => value }
+returnWith(fn)             // { op: 'final', fn: (loc, reads) => fn({ loc, reads }) }
+```
+
+Backends run `final` steps AFTER every earlier step has settled, so
+`returnWith` sees all the reads. On Cypress the read captures are queued
+callbacks: build-time evaluation would observe an empty context and silently
+hand `returnWith` `{}`.
+
+A flow awaits to its `return`/`returnWith` value. Recorded reads are consumed
+*inside* the flow via `returnWith`'s context — they are not handed to the
+awaiting caller.
+
+## `until` — one predicate, two interpretations
+
+```ts
+{ op: 'until'; predicate: (loc: E) => boolean | Promise<boolean>; timeout?: number }
+```
+
+The raw predicate is backend-interpreted:
+
+| backend | interpretation | budget |
+| --- | --- | --- |
+| Playwright | polled by `pollPredicate` every `FLOW_POLL_INTERVAL_MS` (50 ms) | `timeout`, else `DEFAULT_FLOW_TIMEOUT_MS` (5 s); expiry throws `FlowTimeoutError` |
+| Cypress | folded into the native query as one `should(cb)` retry unit | explicit `timeout`, else the framework's `defaultCommandTimeout` |
+
+The Cypress predicate receives a **synchronous** element view — reads return
+raw values, never Promises. An async predicate throws inside the query, which
+rides the runner's retry-to-budget semantics and fails the unit with the same
+end state.
+
+## Phantom `V`
+
+`V` is the type the recorded flow resolves to. Each step method declares its
+true resolved value (`click()` → `FlowBuilder<E, R, void>`,
+`textContent()` → `FlowBuilder<E, R, string | null>`) via `stepWith`, so
+`yield* unwrap(builder)` infers the resumed type at every generator call site
+with no annotations.
+
+`read` is the exception that widens rather than resolves: it returns
+`FlowBuilder<E, R & Record<K, Read>, Read>`, accumulating the reads type
+alongside the steps.
+
+## The Action protocol
+
+```ts
+[Symbol.iterator](): Iterator<Action<any>, V, any> {
+  let delivered = false;
+  return {
+    next: (value?: unknown) => {
+      if (!delivered) { delivered = true; return { done: false, value: this }; }
+      return { done: true, value: value as V };
+    },
+  };
+}
+```
+
+The one-shot iterator yields the flow itself once — the runner awaits it
+(`then`/`execute`) — and completes with the resumed (resolved) value, so the
+`yield*` expression infers `V`. Same shape as `Action`'s and `drainable`'s
+iterators: a single yielded value, then the result. Drop the second branch and
+every `yield*` silently degrades to `undefined`.

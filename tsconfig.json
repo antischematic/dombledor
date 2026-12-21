@@ -1,15 +1,18 @@
 {
-  "extends": "../../tsconfig.base.json",
+  "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "composite": false,
-    "emitDeclarationOnly": false,
-    "declarationMap": false,
     "noEmit": true,
-    "module": "preserve",
-    "moduleResolution": "bundler",
-    "allowImportingTsExtensions": true,
-    "lib": ["es2022", "dom"],
-    "types": ["node", "cypress"]
+    "types": ["node", "cypress"],
+    // Dev-only: lets the root check run before any dist exists. The per-package
+    // configs extend tsconfig.base.json, which has no paths, so builds always
+    // resolve siblings through node_modules to their emitted declarations.
+    "paths": {
+      "@antischematic/dombledor": ["./packages/core/src/public.ts"],
+      "@antischematic/dombledor/internal": ["./packages/core/src/internal.ts"],
+      "@antischematic/dombledor-playwright": ["./packages/playwright/src/public.ts"],
+      "@antischematic/dombledor-cypress": ["./packages/cypress/src/public.ts"],
+      "@antischematic/dombledor-cypress/internal": ["./packages/cypress/src/internal.ts"]
+    }
   },
-  "include": ["**/*.ts"]
+  "include": ["packages/*/src/**/*.ts", "*.config.ts"]
 }

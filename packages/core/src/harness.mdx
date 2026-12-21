@@ -1,0 +1,59 @@
+# harness.ts
+
+## Harness actions are recorded steps, not executing promises
+
+Every action method on `Harness` returns an `Action<T>` over the harness host.
+That is not a promise in disguise — it is a *description* of a step, and what
+makes it one depends on the backend:
+
+- **Playwright** returns a `FlowBuilder` — internal, see below — which records
+  the step into a flow and is awaited natively.
+- **Cypress** returns a chainable-based unit whose iterator yields the
+  chainable, so a generator pump stays inside the Cypress command queue instead
+  of escaping it.
+
+Both satisfy `Action<T>`, which is why a harness body can be written once and
+run under either runner.
+
+Routing every action through `this.environment.action(...)` is what keeps that
+true: the class holds no backend knowledge, and adding a runner means adding an
+`action` implementation, not touching `Harness`.
+
+## The Flow vocabulary is internal
+
+`FlowBuilder`, `FlowStep`, `FlowReads` and `returnWith` are the *execution*
+vocabulary — what a backend compiles. Generators replace it at the authoring
+level, so a harness author never writes a flow by hand, and there is no
+`createFlow()` to reach for: it is gone from `Harness` and from
+`HarnessEnvironment`, so neither subclass can call it. The flow types live
+behind the `@antischematic/dombledor/internal` subpath, which only a backend
+imports.
+
+Waiting is the one thing that looks like it would need a flow, and it does not:
+`until(predicate)` is a harness method that routes through `action('until', …)`
+like every other step.
+
+## Protected members are the authoring surface
+
+`documentRoot()`, `locatorFor()` and `getHarness()` are
+`protected`, not private: a harness subclass composes other harnesses through
+them. They are deliberately thin — each is a one-line delegation to the
+environment seam — so the real contract lives in `environment.ts` and
+`loader.ts`, and a subclass cannot accidentally fork the resolution rules.
+
+`getHarness` returns a proxy whose generator methods drain at the call boundary
+(`HarnessFor`); inside a generator body the `yield*` currency is the `Action`,
+because proxies pass those through untouched. That asymmetry is the whole
+authoring model and is easy to break by "simplifying" the proxy.
+
+## `press` is page-level, not harness-scoped
+
+`press()` routes to `environment.keyboardPress`, not `environment.action`,
+because the key lands on whatever the *page* has focused rather than on the
+harness host. The caller owns focus first.
+
+The key is parsed here — `parseKey(key)` — because this is the one validation
+point. A bad key never reaches a runner, and each backend receives the same
+normalized `{ modifiers, key }` structure rather than re-deriving the grammar.
+
+There is no timeout option: a bare key press has nothing to wait on.
